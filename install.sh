@@ -1,36 +1,149 @@
+
 #!/usr/bin/env bash
-# Instalador del comando "arch-start" (Arch Quick Start)
-log() {
-    printf '\033[35m[Px135]\033[0m %s\n' "$*"
-}
+# Arch Quick Start - Instalador
 
 set -euo pipefail
 
-URL="https://raw.githubusercontent.com/Px135/arch-quick-start/main/arch-quick-start.bash"
-DESTINO="/usr/local/bin/arch-start"
+# ==================================================
+# CONFIGURACIÓN
+# ==================================================
 
-if ! command -v pacman >/dev/null 2>&1; then
-    log "[x] Este instalador es solo para Arch Linux y derivadas." >&2
-    exit 1
-fi
-if ! command -v curl >/dev/null 2>&1; then
-    log "[x] Falta curl. Instalalo con: sudo pacman -S curl" >&2
-    exit 1
-fi
+readonly PREFIX='ARCH-START'
+readonly URL='https://raw.githubusercontent.com/Px135/arch-quick-start/main/arch-quick-start.sh'
+readonly DESTINO='/usr/local/bin/arch-start'
 
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
+# ==================================================
+# SISTEMA DE LOGGING
+# ==================================================
 
-log "[i] Descargando arch-quick-start..."
-curl -fsSL "$URL" -o "$tmp"
+log_message() {
+    local level="$1" color="$2" fd="$3"
+    shift 3
 
-# Verificar que lo descargado es un script de bash valido antes de instalarlo
-if ! bash -n "$tmp"; then
-    log "[x] La descarga no parece un script valido. Cancelando." >&2
-    exit 1
-fi
+    if [[ -t "$fd" && -z "${NO_COLOR+x}" && "${TERM:-dumb}" != dumb ]]; then
+        printf '\033[35m[%s]\033[0m \033[%sm[%s]\033[0m %s\n' \
+            "$PREFIX" "$color" "$level" "$*" >&"$fd"
+    else
+        printf '[%s] [%s] %s\n' "$PREFIX" "$level" "$*" >&"$fd"
+    fi
+}
 
-log "[i] Instalando en $DESTINO (se pedira tu contrasena de sudo)..."
-sudo install -Dm755 "$tmp" "$DESTINO"
+info()    { log_message INFO 36 1 "$@"; }
+success() { log_message OK 32 1 "$@"; }
+warning() { log_message WARN 33 2 "$@"; }
+error()   { log_message ERROR 31 2 "$@"; }
+die()     { error "$@"; exit 1; }
 
-log "[ok] Listo. Ejecuta: arch-start"
+# ==================================================
+# INSTALACIÓN
+# ==================================================
+
+main() {
+    local dep
+    local -a privilege=()
+
+    info 'Arch Quick Start - Instalador'
+    printf '\n'
+
+    # Verificar distribución
+    command -v pacman >/dev/null 2>&1 ||
+        die 'Este instalador es solo para Arch Linux y derivadas. (⇀‸↼‶)'
+
+    # Verificar dependencias
+    command -v curl >/dev/null 2>&1 ||
+        die 'Falta curl (｡•́︿•̀｡). Instálalo con: sudo pacman -S curl'
+
+    for dep in mktemp rm install; do
+        command -v "$dep" >/dev/null 2>&1 ||
+            die "Falta la dependencia: $dep"
+    done
+
+    # Comprobar privilegios
+    if (( EUID != 0 )); then
+        command -v sudo >/dev/null 2>&1 ||
+            die 'Se necesita sudo para instalar el comando.'
+
+        privilege=(sudo)
+    fi
+
+    # Crear archivo temporal
+    tmp=$(mktemp) ||
+        die 'No se pudo crear el archivo temporal.'
+
+    # Limpieza automática
+    trap 'rm -f -- "$tmp"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    # Descargar script
+    info 'Descargando arch-quick-start... (♡ˊ͈ ꒳ ˋ͈)'
+
+    curl --fail --silent --show-error --location \
+        --proto '=https' \
+        --proto-redir '=https' \
+        --connect-timeout 15 \
+        --max-time 120 \
+        --retry 2 \
+        --output "$tmp" "$URL" ||
+        die 'No se pudo descargar el script.'
+
+    # Verificar archivo descargado
+    info 'Verificando el archivo descargado...'
+
+    [[ -s "$tmp" ]] ||
+        die 'El archivo descargado está vacío.'
+
+    local first_line=''
+    IFS= read -r first_line < "$tmp" || true
+
+    case "$first_line" in
+        '#!/usr/bin/env bash'|'#!/bin/bash'|'#!/usr/bin/bash')
+            ;;
+        *)
+            die 'El archivo no tiene un encabezado Bash reconocido.'
+            ;;
+    esac
+
+    # Verificar sintaxis Bash
+    bash -n "$tmp" ||
+        die 'El script contiene errores de sintaxis. (ᵕ—ᴗ—)'
+
+    success 'Validación sintáctica completada.'
+
+    # Detectar instalaciones anteriores
+    if [[ -e "$DESTINO" || -L "$DESTINO" ]]; then
+        warning 'Ya existe una instalación. Se reemplazará.'
+    fi
+
+    # Instalar comando
+    info "Instalando en $DESTINO..."
+
+    if (( EUID != 0 )); then
+        info 'sudo puede solicitar tu contraseña. ⚞^. .^⚟'
+    fi
+
+    "${privilege[@]}" install -Dm755 -- "$tmp" "$DESTINO" ||
+        die 'No se pudo completar la instalación.'
+
+    # Verificar instalación
+    [[ -x "$DESTINO" ]] ||
+        die 'El archivo instalado no es ejecutable.'
+
+    # Finalización
+    printf '\n'
+
+    success 'Instalación completada. (｡•̀ᴗ-)✧'
+
+    if command -v arch-start >/dev/null 2>&1; then
+        info 'Ejecuta: arch-start'
+    else
+        warning 'El comando no está en tu PATH.'
+        info "Ejecuta: $DESTINO"
+    fi
+}
+
+# ==================================================
+# EJECUCIÓN
+# ==================================================
+
+main "$@"
