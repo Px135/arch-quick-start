@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Instalador del comando "arch-start" (Arch Quick Start)
 log() {
-    print '\033[35m[Px135]\033[0m %s\n' "$*"
+    printf '\033[35m[Px135]\033[0m %s\n' "$*"
 }
 
 set -euo pipefail
